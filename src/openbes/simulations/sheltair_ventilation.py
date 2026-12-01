@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from math import isfinite, sqrt
+from math import hypot, isfinite, sqrt
 from typing import TYPE_CHECKING
 
 from ..interventions.sheltair_ventilation import (
@@ -224,7 +224,9 @@ class SheltAirOpeningModel:
             outdoor_temp_c=outdoor_temp_c,
         )
 
-        if settings.driving_force == "wind":
+        if settings.driving_force == "combined":
+            applied_flow = hypot(wind_candidate, buoyancy_candidate)
+        elif settings.driving_force == "wind":
             applied_flow = wind_candidate
         else:
             applied_flow = buoyancy_candidate

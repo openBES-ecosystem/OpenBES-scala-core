@@ -22,7 +22,7 @@ class SheltAirSingleOpening:
     max_free_area_m2: float
     opening_height_m: float
 
-    driving_force: Literal["wind", "buoyancy"]
+    driving_force: Literal["wind", "buoyancy", "combined"]
 
     # Assumed ratio:
     # wind speed at opening / weather-file wind speed.
@@ -42,10 +42,10 @@ class SheltAirSingleOpening:
         if not isinstance(self.window_id, str) or not self.window_id:
             raise ValueError("A window ID is required.")
 
-        if self.driving_force not in ("wind", "buoyancy"):
+        if self.driving_force not in ("wind", "buoyancy", "combined"):
             raise ValueError(
-                "driving_force must be 'wind' or 'buoyancy'."
-            )
+                "driving_force must be 'wind', 'buoyancy', or 'combined'."
+        )
 
         numeric_fields = (
             "max_free_area_m2",

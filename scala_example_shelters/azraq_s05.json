@@ -206,6 +206,68 @@
   },
   "scenarios": [
     {
+      "name": "Roof shade + single-opening ventilation (combined)",
+      "interventions": [
+        {
+          "type": "roof_shading",
+          "solar_factor": 0.5
+        },
+        {
+          "type": "single_opening_ventilation",
+          "window_id": "ground_front_01",
+          "max_free_area_m2": 0.2,
+          "opening_height_m": 1,
+          "driving_force": "combined",
+          "local_wind_factor": 0.82,
+          "opening_fraction": 1,
+          "open_above_c": 24,
+          "close_below_c": 23,
+          "min_cooling_difference_c": 1,
+          "open_from_hour": 9,
+          "open_until_hour": 21
+        }
+      ]
+    },
+    {
+      "name": "Roof, south wall and window shading + wind-driven cross-ventilation",
+      "interventions": [
+        {
+          "type": "roof_shading",
+          "solar_factor": 0.5
+        },
+        {
+          "type": "wall_shading",
+          "solar_factor": 0.5,
+          "compass_points": ["South"]
+        },
+        {
+          "type": "window_overhang",
+          "window_ids": ["ground_front_01"],
+          "projection_m": 0.6,
+          "gap_m": 0.2,
+          "closed_schedule": {
+            "intervals": [[10, 18]],
+            "months": [5, 6, 7, 8, 9]
+          }
+        },
+        {
+          "type": "cross_ventilation",
+          "window_ids": ["ground_front_01", "ground_back_01"],
+          "max_free_areas_m2": [0.2, 0.2],
+          "centre_height_difference_m": 0,
+          "driving_force": "wind",
+          "reference_wind_factor": 0.82,
+          "delta_cp": 1.2,
+          "opening_fraction": 1,
+          "open_above_c": 24,
+          "close_below_c": 23,
+          "min_cooling_difference_c": 1,
+          "open_from_hour": 9,
+          "open_until_hour": 21
+        }
+      ]
+    },
+    {
       "name": "Roof shading",
       "interventions": [
         {
@@ -282,6 +344,25 @@
           "max_free_area_m2": 0.2,
           "opening_height_m": 1,
           "driving_force": "buoyancy",
+          "local_wind_factor": 0.82,
+          "opening_fraction": 1,
+          "open_above_c": 24,
+          "close_below_c": 23,
+          "min_cooling_difference_c": 1,
+          "open_from_hour": 9,
+          "open_until_hour": 21
+        }
+      ]
+    },
+    {
+      "name": "Single-opening ventilation (combined)",
+      "interventions": [
+        {
+          "type": "single_opening_ventilation",
+          "window_id": "ground_front_01",
+          "max_free_area_m2": 0.2,
+          "opening_height_m": 1,
+          "driving_force": "combined",
           "local_wind_factor": 0.82,
           "opening_fraction": 1,
           "open_above_c": 24,

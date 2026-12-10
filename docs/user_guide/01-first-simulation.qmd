@@ -1,0 +1,38 @@
+---
+title: "Run your first building simulation"
+---
+
+How much energy does Holywell House use in a year, and which energy sources supply it? OpenBES includes a building specification and weather data for this Oxford example. Run the following snippets in order in a Python session with `openbes` installed. In PyCharm, use the Python Console with the project's interpreter selected.
+
+## Load Holywell House
+
+```python
+from openbes import BuildingEnergySimulation
+from openbes.examples import get_holywell_house_spec
+
+spec = get_holywell_house_spec()
+```
+
+`spec` is a fresh copy of the example building's inputs, including its geometry, equipment, schedules, and choice of weather file.
+
+## Inspect hourly energy use
+
+```python
+simulation = BuildingEnergySimulation(spec=spec)
+hourly = simulation.energy_use
+print(hourly.head())
+```
+
+The first five rows show the start of the simulated year. Each column represents an energy source. A cell gives the energy consumed from that source during that hour, in kilowatt-hours (kWh). A zero means the building used none of that source during the hour.
+
+## Calculate annual totals
+
+```python
+annual_by_source = hourly.sum()
+print(annual_by_source)
+
+annual_total = annual_by_source.sum()
+print(f"Holywell House annual energy use: {annual_total:,.0f} kWh")
+```
+
+The first sum adds up the hours within each column. Read those totals to see how much each energy source contributed. The second sum combines the sources into one whole-building total for the year. Only the printed whole-building figure is rounded to the nearest kWh.

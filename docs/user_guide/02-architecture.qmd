@@ -1,0 +1,83 @@
+---
+title: "How the simulation fits together"
+---
+
+The first simulation tutorial reads `simulation.energy_use` as a single hourly table. Behind that table, OpenBES answers two questions. How much heating or cooling does the building need to maintain its setpoints? How much energy do its systems consume to meet that demand? This distinction explains why changing a thermostat setting and changing a heater's efficiency take different paths through the code.
+
+## From a specification to hourly energy
+
+`BuildingEnergySimulation` in `src/openbes/simulations/building_energy.py` constructs the following components from the building specification and passes each component to the modules that depend on it.
+
+| Component | Inputs and role |
+|---|---|
+| Geometry and occupancy | `geometry.py` derives areas and dimensions. `occupancy.py` combines geometry with schedules and zone inputs to determine when and how much the building is occupied. |
+| Lighting and ventilation | Lighting uses occupancy to calculate energy use and internal heat gains. Ventilation uses occupancy and geometry to calculate airflow and system energy use. Both feed the thermal calculation. |
+| Location and solar irradiation | `location.py` supplies EPW weather data and solar irradiation. Thermal combines weather and solar exposure with building geometry to calculate heat exchange and solar gains. |
+| Thermal | `thermal.py` combines those inputs with the envelope and setpoints. The thermal mass carries heat from one hour into the next, so the model calculates the hours in sequence. It produces hourly temperatures and heating and cooling demand. |
+| Heating and cooling | These modules use thermal demand, geometry, occupancy, lighting, ventilation, and equipment specifications to calculate the energy consumed by each system. |
+| Hot water and total energy | Hot water uses the specification independently of thermal. The building simulation collects hot water, HVAC, ventilation, lighting, standby, and other loads in `energy_use_by_category`. Summing the categories gives `energy_use`, in kWh per hour by energy source. Reports draw on the simulation outputs. |
+
+## When an update repeats the thermal calculation
+
+`update_spec()` compares the current and proposed specifications using `specs_require_thermal_rerun()` in `thermal.py`. Prepare a **separate copy** before editing so the comparison can see the old values. Keep the simulation returned by the method.
+
+```python
+from copy import deepcopy
+
+from openbes import BuildingEnergySimulation
+from openbes.examples import get_holywell_house_spec
+
+sim = BuildingEnergySimulation(get_holywell_house_spec())
+proposed = deepcopy(sim.spec)
+proposed.setpoint_winter_day -= 1.0
+sim = sim.update_spec(proposed)
+```
+
+| Change | Current update behavior |
+|---|---|
+| Winter daytime setpoint | Rebuilds thermal. The target temperature changes the hourly demand calculation. |
+| Weather file path, building width, heat capacity, monthly schedule, or office occupancy | Rebuilds thermal. The comparison explicitly checks these inputs. For weather it compares the resolved path, so replacing a file's contents at the same path escapes this check. |
+| A changed attribute visible through `dir(old_spec)` whose name starts with `lighting_` | Rebuilds thermal. Lighting contributes internal heat gains. |
+| System 1 ventilation airflow or heat-recovery efficiency | Rebuilds thermal. These are the two ventilation fields explicitly compared. |
+| Heating system 1 efficiency/COP alone | Reuses hourly thermal results. Heating energy use can still change because the equipment converts demand into energy consumption. |
+
+The comparison also checks selected zone areas, occupancy hours, air leakage, appliance inputs, and nested thermal parameters. It uses explicit field lists and the lighting name check. When adding a new input to a thermal equation, trace it back to its specification field and extend the comparison and tests if needed.
+
+If thermal is missing or a checked input changes, the method constructs a fresh building simulation. On the reuse path it copies the existing thermal simulation, keeps the expensive core hourly values, clears intermediate caches and selected derived columns, and reconnects thermal to the new component instances. The returned simulation starts with fresh report caches. Two successive updates can therefore preserve temperatures while producing different fuel totals.
+
+## Write and run a regression test
+
+For a change to the comparison rules, start with a small `unittest` that changes one input at a time. The following example can be saved as `tests/unit/test_thermal_update_rules.py`. It exercises both decisions without running an annual simulation.
+
+```python
+import unittest
+from copy import deepcopy
+
+from openbes.examples import get_holywell_house_spec
+from openbes.simulations.thermal import specs_require_thermal_rerun
+
+
+class TestThermalUpdateRules(unittest.TestCase):
+    def test_setpoint_and_equipment_efficiency(self):
+        original = get_holywell_house_spec()
+        for field, expected in [
+            ("setpoint_winter_day", True),
+            ("heating_system1_efficiency_cop", False),
+        ]:
+            with self.subTest(field=field):
+                changed = deepcopy(original)
+                setattr(changed, field, getattr(original, field) + 1.0)
+                self.assertEqual(
+                    specs_require_thermal_rerun(original, changed), expected
+                )
+```
+
+From the repository root, use the project interpreter to run your new module, the existing update tests, or the full unit suite:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest -v tests.unit.test_thermal_update_rules
+.\.venv\Scripts\python.exe -m unittest -v tests.unit.test_update_spec
+.\.venv\Scripts\python.exe -m unittest discover -s tests/unit -t . -v
+```
+
+For an end-to-end regression, create a baseline simulation, change a copied specification, and compare the **returned** simulation with a fresh run using that same changed specification. Use `pandas.testing.assert_frame_equal` on the hourly energy tables so an annual sum cannot hide differences between hours or fuels. For a reuse case, also compare core hourly thermal values before and after the update. The existing tests in `tests/unit/test_update_spec.py` cover core-column preservation, dependent simulations, and report cache invalidation.

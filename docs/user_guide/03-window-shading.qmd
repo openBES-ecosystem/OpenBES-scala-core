@@ -1,0 +1,54 @@
+---
+title: "How window shading works"
+---
+
+OpenBES models two effects of a shading device. Its solar shading factors control how much sunlight enters through the glazing. Its thermal bridge setting controls an additional path for heat transfer around the window. A blind can affect either calculation independently.
+
+## Follow sunlight through a window
+
+In `src/openbes/simulations/thermal.py`, `ThermalSimulation._solar_heat_windows` groups window area by compass direction. For each direction it calculates two effective collecting areas, one for each shading setting:
+
+```text
+glazed area = window area × (1 − window_frame_factor)
+summer effective area = glazed area × solar_external_shading_summer × shading_correction_factor
+winter effective area = glazed area × solar_external_shading_winter × shading_correction_factor
+```
+
+The seasonal factors live on the specification. The shared correction factor lives on `spec.parameters`. A larger seasonal factor admits more sunlight. For example, the bundled Holywell House has a summer factor of **0.9**, a winter factor of **0.6**, and a correction factor of **1**. For 10 m² of glass after subtracting the frame, the model uses 9 m² and 6 m² respectively. These are fractions of glazed area retained for the calculation.
+
+For each hour and direction, OpenBES multiplies the effective area by incident solar irradiation, a glazing adjustment, and a fixed multiplier of **0.965**. The code obtains that multiplier by setting the overhang, fin, and horizon factors to 1 and subtracting 0.035. Those three factors currently supply no orientation-specific shadow geometry. Direction still matters because the irradiation and glazing adjustment depend on the sun's position relative to the window.
+
+The model then subtracts a window heat-loss term based on window area, surface resistance, sky view factor, and window U-value. It clips negative results to zero separately for each direction. Consequently, halving the seasonal factor halves the incoming term, while the final gain can fall by a different proportion.
+
+## Which factor applies this hour?
+
+The hourly thermal loop selects a series using the **previous hour's free-running indoor air temperature** (`air_free_temp`). Below **22 °C**, it selects the winter series. At **22 °C or above**, it selects the summer series. Both settings can therefore apply on the same day. The loop sums the selected gains across directions into `thermal.solar_heat_windows`. It adds opaque-surface gains and divides by conditioned floor area to obtain the solar gain used in the thermal balance.
+
+## What the thermal bridge switch changes
+
+In `src/openbes/simulations/geometry.py`, `BuildingGeometry.window_shading` estimates a length for each floor as window area divided by window height, multiplied by **0.75**. When `thermal_bridge_shading` is enabled, the window heat-transfer calculation multiplies this length by the roller-blind bridge coefficient (**0.80**) and adds the result to the window area × U-value term. Holywell House sets this switch to false while still applying its two solar shading factors.
+
+## Compare two shading scenarios
+
+On this branch, `specs_require_thermal_rerun()` checks `thermal_bridge_shading` explicitly. Its comparison omits both seasonal solar factors and `parameters.shading_correction_factor`. Changing only those inputs with `update_spec()` can therefore reuse hourly gains from the previous run. Construct a fresh simulation for each scenario to evaluate the change.
+
+Run this example in a Python session with the repository installed. Setting both seasonal factors to zero removes the incoming window solar term regardless of the previous hour's temperature.
+
+```python
+from copy import deepcopy
+
+from openbes import BuildingEnergySimulation
+from openbes.examples import get_holywell_house_spec
+
+original = get_holywell_house_spec()
+fully_shaded = deepcopy(original)
+fully_shaded.solar_external_shading_summer = 0.0
+fully_shaded.solar_external_shading_winter = 0.0
+
+baseline = BuildingEnergySimulation(original)
+shaded = BuildingEnergySimulation(fully_shaded)
+print("Peak hourly window gain, baseline:", baseline.thermal.solar_heat_windows.max())
+print("Peak hourly window gain, fully shaded:", shaded.thermal.solar_heat_windows.max())
+```
+
+The expected fully shaded peak is zero because each direction's gain is clipped at zero. Opaque surfaces can still absorb solar radiation. To check the baseline implementation, see `test_solar_heat_windows` in `tests/unit/test_thermal.py`, which compares hourly results with the Holywell House fixture.

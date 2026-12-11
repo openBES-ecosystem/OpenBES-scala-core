@@ -1,0 +1,58 @@
+---
+title: "Prepare a building specification"
+---
+
+Start with a building similar to yours in `src/openbes/example_data/`. The bundled JSON examples are input specifications: `building`, `zones`, weather and equipment are keys at the top level. A **full case** wraps that specification in an `inputs` key and can also contain outputs, metadata and a log. When editing a bundled example, keep its input-only structure.
+
+## What to collect
+
+The JSON schema allows a partial specification. For example, a supplied `building` object requires `length` and `width`, and a supplied zone requires `name` and `areas`. Those fields describe a footprint and floor areas. A thermal simulation also uses weather, envelope properties, schedules, internal gains and temperature controls. Use the following table when collecting data for an hourly energy estimate.
+
+| Input group | What to enter in the JSON specification |
+|---|---|
+| Site and weather | Set `meteorological_file_path` to the EPW weather file for the site. The Holywell House example uses `openbes://UK_Oxford_GBR_ENG_RAF.Benson.036580_TMYx.2007-2021.epw`. Record the site elevation in metres if supplying an override. |
+| Building and zones | Under `building`, enter length, width, height, floor-to-ceiling height and slab thickness in metres, floor count, orientation and roof angle in degrees. For each entry in `zones`, record its use, conditioned status, active hours and area in m² on each floor. The examples order `areas` from ground floor upwards and use zero for floors where a zone is absent. |
+| Envelope and glazing | Enter floor, facade, roof and window U-values in W/(m²·K). Record window height and length in metres and counts by facade and floor. Include the glazing solar gain factor, frame fraction, summer and winter shading factors, thermal bridges and building heat capacity. Window height is a divisor in geometry calculations, so supply a positive height for modelled windows. |
+| Occupancy and internal gains | Supply typical and maximum occupant counts, zone operating hours, `occupation_schedule` by month and weekday, and holiday operation. Enter appliance load in W/m², lighting control, hours and simultaneity factors. A fraction of 0.7 means 70%. |
+| Temperature controls and air exchange | Supply day and night setpoint pairs in °C, terrain class, independent leakage and the natural night ventilation rate. The solver checks all four flattened seasonal setpoints and the night ventilation input. In this branch the JSON converter maps each pair's `min` to the summer field and `max` to the winter field. Check both mappings when translating a thermostat schedule. |
+| Equipment | Describe the systems that serve the building using the arrays below. Use each system's own schedule, energy source and served area where applicable. |
+| Other loads and reporting | Collect monthly standby, other electricity and other gas inputs if those loads belong in the energy total. The examples key monthly data by full English month names. `fec_coefficients` selects the coefficient set used in reporting. |
+| Model parameters | The `parameters` object holds inputs such as `infiltration_correction_factor`, `leakage_air_flow_dependent`, `specific_heat_of_air` and `shading_correction_factor`. Review these when adapting an example to a different construction or air-exchange model. |
+
+## Equipment inputs
+
+Each row lists the schema-required fields **for an entry in that array**. Include additional operating inputs for the equipment you intend to simulate. An `active_hours` object contains `start` and `end`, for example `{"start": 8, "end": 17}`.
+
+| JSON array | Required fields per entry | Other inputs to check |
+|---|---|---|
+| `heating_systems` | `energy_source`, `efficiency_cop`, `active_hours`, `nominal_capacity` | System type, count, minimum demand and zone simultaneity. Use the efficiency or COP appropriate to the equipment. |
+| `cooling_systems` | `energy_source`, `efficiency_ratio`, `active_hours`, `nominal_capacity`, `sensible_nominal_capacity` | System type, count, minimum demand and zone simultaneity. |
+| `ventilation_systems` | `energy_source`, `airflow` | The runtime also checks on/off hours, rated input power and ventilated area. Enter airflow in m³/h, power in kW, served area in m² and heat recovery efficiency as a fraction. |
+| `lighting_systems` | `tech`, `lamp_number`, `lamp_power`, `luminary_number`, `active_hours`, `simultaneity_factor` | Record lamp power in watts, the technology and any applicable ballast. Preserve the schema's spelling of `luminary_number`. |
+| `hot_water_systems` | `demand`, `reference_temperature`, `supply_temperature`, `energy_source`, `efficiency_cop`, `nominal_capacity` | Enter demand by month in litres and temperatures in °C. |
+
+## Load and check your inputs
+
+From the repository root, copy `src/openbes/example_data/holywell_house.json` to `my-building.json` and edit the copy. The following code validates the structured input, converts it to the simulator's specification and prints the resulting dimensions and setpoints before running the model.
+
+```python
+import json
+from pathlib import Path
+
+from openbes import BuildingEnergySimulation, OpenBESSpecification, OpenBESSpecificationV2
+from openbes.schemas import json_to_toml
+
+data = json.loads(Path("my-building.json").read_text(encoding="utf-8"))
+inputs = OpenBESSpecificationV2(**data)
+spec = OpenBESSpecification.from_toml(json_to_toml(inputs))
+
+print("Footprint dimensions (m):", spec.building_length, spec.building_width)
+print("Day setpoints (winter, summer):", spec.setpoint_winter_day, spec.setpoint_summer_day)
+simulation = BuildingEnergySimulation(spec)
+print("Conditioned floor area (m²):", simulation.geometry.conditioned_floor_area)
+print("Thermal model available:", simulation.thermal is not None)
+```
+
+For an existing legacy TOML specification, load it directly with `OpenBESSpecification.from_toml("my-building.toml")`. For nested JSON, the conversion step above produces the flattened mapping expected by the simulation. If a component fails to initialize, inspect `simulation.log` and check the inputs for that component before interpreting energy totals.
+
+For the complete field catalogue, read `definitions.OpenBESSpecification` in `src/openbes/schemas/OpenBES.schema.json`. Follow each property's reference to find nested fields, accepted values and required keys. The bundled examples show those fields populated together.

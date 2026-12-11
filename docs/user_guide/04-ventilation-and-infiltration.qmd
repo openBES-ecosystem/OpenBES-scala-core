@@ -1,0 +1,84 @@
+---
+title: "Ventilation and infiltration"
+---
+
+A building can exchange air with the outdoors while its fans are off. OpenBES accounts for three routes each hour: mechanical supply, leakage through the envelope (infiltration), and natural night ventilation. All three contribute to heat transfer. Only the mechanical systems draw fan energy in `ventilation.energy_use`.
+
+## Mechanical ventilation and fan energy
+
+In `src/openbes/simulations/ventilation.py`, `VentilationSimulation` builds numbered systems starting at 1 and stops at the first system that fails initialization. For each system, `ventilation_on` combines the building's `occupancy.occupied_days` flag with the system's own operating hours. Both endpoints are inclusive. For example, an 08–17 schedule includes hour 17 on an occupied day. The switch uses the day flag, so a lower hourly occupancy ratio does not reduce fan output.
+
+For a system with positive served and conditioned areas, the implementation calculates:
+
+```text
+adjusted supply per served m² = (rated airflow / ventilated area) × (1 − heat recovery efficiency)
+hourly supply per conditioned m² = adjusted supply × ventilated area / conditioned floor area × on
+hourly fan energy = rated input power × on × 1 hour
+```
+
+Here, `on` is 1 or 0. Supply is expressed in m³/(h·m²), and fan energy is booked in kWh against the system's configured energy source. The model sums the systems' contributions. Heat recovery reduces the airflow term used for **thermal exchange**; fan energy still follows the schedule and rated power.
+
+For example, a 600 m³/h system with 50% heat recovery serving a building with 300 m² of conditioned floor area contributes **1 m³/(h·m²)** while on. If its rated input power is 0.4 kW, it also consumes **0.4 kWh** in that hour. When it switches off, both contributions drop to zero, but leakage continues.
+
+## Leakage through the envelope
+
+In `src/openbes/simulations/thermal.py`, the hourly thermal calculation adds a constant leakage term to one driven by temperature and wind. The constant term is `spec.leakage_air_flow_independent × spec.parameters.infiltration_correction_factor`.
+
+For the weather-dependent term, the code uses the EPW dry-bulb temperature and wind speed for the current hour. It compares outdoor temperature with the **previous hour's** `air_set_temp`, initialized to 20 °C for this calculation. The resulting temperature difference drives stack flow. Terrain adjusts the weather-station wind speed to site conditions.
+
+```text
+q4 = max(leakage_air_flow_dependent, 0.0001)
+ΔT = abs(current outdoor temperature − previous air_set_temp)
+stack = max(0.0146 × q4 × (0.7 × 10 × ΔT)^0.667, 0.001)
+site wind = terrain multiplier × EPW wind speed
+wind = 0.0769 × q4 × (0.75 × site wind²)^0.667
+dependent leakage = max(stack, wind) + 0.14 × stack × wind / q4
+```
+
+The stack height is fixed at 10 m. Terrain multipliers are 1.0 for open, 0.9 for country, and 0.8 for urban terrain. An unspecified terrain uses open terrain. The last equation simplifies the code using its current fixed value of zero for the airflow imbalance (`qv_diff`). The lower bounds mean that setting the dependent leakage input to zero still leaves a small stack contribution.
+
+## Natural night ventilation
+
+The hourly loop adds `spec.natural_ventilation_night` only when **all** these conditions hold:
+
+- The EPW timestamp falls in June, July, or August, or at hour 1 on September 1.
+- The current solar altitude is below zero.
+- The previous hour's free-running indoor temperature exceeds the previous outdoor dry-bulb temperature.
+- That previous indoor temperature is at least 24 °C.
+
+The previous free-running temperature (`air_free_temp`) controls night ventilation, while the previous `air_set_temp` drives the stack calculation. The stored `night_ventilation_enabled` flag covers the first three conditions. The hourly loop applies the 24 °C check separately.
+
+## From airflow to heat transfer
+
+```text
+air_flow = mechanical supply + constant leakage + dependent leakage + active night ventilation
+Hve = air_flow × density_of_air × specific_heat_of_air / 3.6
+```
+
+`thermal.air_flow` is the effective hourly rate per conditioned floor area. With density in kg/m³ and specific heat in kJ/(kg·K), `Hve` is a heat-transfer coefficient in W/(m²·K). The thermal balance uses this coefficient together with supply temperature from the EPW outdoor air temperature series to calculate indoor temperatures and demand.
+
+## Inspect a simulation
+
+Use the bundled Holywell House example to see which hours have mechanical supply and how much exchange persists when the fans are off:
+
+```python
+import pandas as pd
+from openbes import BuildingEnergySimulation
+from openbes.examples import get_holywell_house_spec
+
+sim = BuildingEnergySimulation(get_holywell_house_spec())
+air = pd.DataFrame({
+    "mechanical": sim.ventilation.air_supply_rate,
+    "dependent_leakage": sim.thermal.air_flow_dependent,
+    "total": sim.thermal.air_flow,
+    "Hve": sim.thermal.heat_transmission_by_ventilation,
+    "fan_kWh": sim.ventilation.energy_use.sum(axis=1),
+})
+print(air.head(24))
+```
+
+When checking an individual hour, use the stored `thermal.air_flow` for the total used by the solver. The separately exposed `thermal.air_flow_base` property reconstructs night flow using the **current** free-running temperature, so its value can differ from the solver's base term around a 24 °C threshold crossing.
+
+Annual air changes per hour (ACH) in the thermal report also use their own definitions. `infiltration_ach` averages (dependent leakage + **uncorrected** independent leakage) divided by floor-to-ceiling height. `natural_ach` averages the enabled flag times the configured night rate divided by that height, before the separate 24 °C check. Each mechanical system's reported `ach` averages its effective supply divided by height over hours with nonzero supply.
+
+For scenario comparisons, construct fresh simulations when changing ventilation operating times or a second system's parameters. The ventilation-specific checks in `specs_require_thermal_rerun()` explicitly compare system 1 airflow and heat-recovery efficiency. Existing regression examples are in `tests/unit/test_ventilation.py` (supply, energy and system reports) and `tests/unit/test_thermal.py` (night ventilation, total flow and heat transfer).
